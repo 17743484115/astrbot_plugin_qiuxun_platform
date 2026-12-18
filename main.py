@@ -1,4 +1,4 @@
-"""湫言平台适配器 · 用户版 v0.2.0（2026-12-18）
+"""湫言平台适配器 · 用户版 v0.2.1（2026-12-18）
 
 让 AstrBot 把「湫言」当成一个正式的消息平台：不用再手工跑 ab桥2.py。
 一个插件自带轮询与发送。
@@ -322,7 +322,7 @@ class 湫言平台插件(Star):
         super().__init__(context, config)
 
     async def initialize(self) -> None:
-        logger.info("[湫言平台] 用户版 0.2.0 已就位（自带轮询，不用 ab桥2）")
+        logger.info("[湫言平台] 用户版 0.2.1 已就位（自带轮询，不用 ab桥2）")
 
     async def terminate(self) -> None:
         pass
