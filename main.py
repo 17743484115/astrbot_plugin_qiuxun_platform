@@ -1,4 +1,4 @@
-"""湫言平台适配器 · 用户版 v0.2.1（2026-12-18）
+"""湫言平台适配器 · 用户版 v0.2.2（2026-12-18）
 
 让 AstrBot 把「湫言」当成一个正式的消息平台：不用再手工跑 ab桥2.py。
 一个插件自带轮询与发送。
@@ -36,7 +36,7 @@ from astrbot.api.platform import (
     PlatformMetadata,
     register_platform_adapter,
 )
-from astrbot.core.message.components import Image, Plain
+from astrbot.core.message.components import File, Image, Plain, Record
 
 默认服务器 = "https://sixstarsworks.com"
 
@@ -162,19 +162,66 @@ class 湫言适配器(Platform):
             logger.warning("[湫言平台] 下图失败 %s：%s" % (名, e))
             return ""
 
-    async def _投递(self, 文: str, mid: int) -> None:
-        图们 = re.findall(r"\[\[图:([^\]]+)\]\]", 文)
-        文2 = re.sub(r"\[\[图:[^\]]+\]\]", "", 文)
-        文2 = re.sub(r"\[\[[^\]]+\]\]", "", 文2).strip()
-        组件 = []
-        for 名 in 图们[:4]:
-            本地 = await self._下载图(名)
-            if 本地:
-                组件.append(Image(file=本地))
-        if not 文2:
-            文2 = "（发来一张图）" if 图们 else "（发来一样东西）"
-        组件.append(Plain(文2))
+    async def _下载贴纸(self, 名: str) -> str:
+        """[[贴纸:名]] → 本地 png 路径（手机 /手机/表情包/...，男表情兜底）。"""
+        try:
+            名 = str(名).strip()
+            if not 名:
+                return ""
+            self._图目录.mkdir(parents=True, exist_ok=True)
+            本地 = self._图目录 / ("贴纸_" + 名.replace("/", "_").replace("\\", "_") + ".png")
+            if 本地.exists() and 本地.stat().st_size > 0:
+                return str(本地)
+            段 = "/".join(quote(x, safe="") for x in 名.split("/"))
+            根 = self.服务器 + "/" + quote("手机") + "/" + quote("表情包")
+            if re.match(r"^(男|女|双星)/", 名):
+                地址们 = [根 + "/" + 段 + ".png"]
+            else:
+                地址们 = [根 + "/" + 段 + ".png", 根 + "/" + quote("男") + "/" + 段 + ".png"]
+            for 地址 in 地址们:
+                async with self._http.get(地址) as r:
+                    if r.status != 200:
+                        continue
+                    ct = str(r.headers.get("Content-Type") or "")
+                    if not ct.startswith("image/"):
+                        continue
+                    本地.write_bytes(await r.read())
+                    return str(本地)
+            return ""
+        except Exception as e:
+            logger.warning("[湫言平台] 下贴纸失败 %s：%s" % (名, e))
+            return ""
 
+    async def _投递(self, 文: str, mid: int) -> None:
+        文2 = re.sub(r"\[\[[^\]]+\]\]", "", 文).strip()
+        组件 = []
+        if 文2:
+            组件.append(Plain(文2))
+
+        for 段 in re.findall(r"\[\[([^\]]+)\]\]", 文):
+            if 段.startswith("图:"):
+                名 = 段[2:].strip()
+                本地 = await self._下载图(名)
+                if 本地:
+                    组件.append(Image(file=本地))
+            elif 段.startswith("贴纸:"):
+                名 = 段[3:].strip()
+                本地 = await self._下载贴纸(名)
+                if 本地:
+                    组件.append(Image(file=本地))
+            elif 段.startswith("文件:"):
+                名 = 段[3:].split("|", 1)[0].strip()
+                本地 = await self._下载图(名)
+                if 本地:
+                    组件.append(File(name=名, file=本地))
+            elif 段.startswith("语音:"):
+                名 = 段[3:].split("|", 1)[0].strip()
+                本地 = await self._下载图(名)
+                if 本地:
+                    组件.append(Record(file=本地))
+
+        if not 文2:
+            文2 = "（对方发来一条消息）"
         消息 = AstrBotMessage()
         消息.self_id = self.metadata.id or "qiuxun"
         消息.sender = MessageMember(user_id=self.对方名, nickname=self.对方名)
@@ -183,7 +230,7 @@ class 湫言适配器(Platform):
         消息.message_id = "qx-%d-%d" % (int(time.time() * 1000), mid)
         消息.message = 组件
         消息.message_str = 文2
-        消息.raw_message = {"text": 文2}
+        消息.raw_message = {"text": 文}
         消息.timestamp = int(time.time())
         await self.handle_msg(消息)
         logger.info("[湫言平台] 收到 %s：%s" % (self.对方名, 文2[:40].replace("\n", " ")))
@@ -289,6 +336,20 @@ class 湫言适配器(Platform):
         logger.warning("[湫言平台] 回图上传失败：%s" % (j.get("error") or ""))
         return ""
 
+    async def _发一段(self, 段: str) -> bool:
+        """发一段；遇到“发得太快了”就退避重试，不把正文丢了。"""
+        for 次 in range(1, 6):
+            j = await self._云("POST", "/api/send", body={"from": self.我的名, "to": self.对方名, "text": 段})
+            if j.get("ok"):
+                logger.info("[湫言平台] 发出：%s" % 段[:40].replace("\n", " "))
+                return True
+            错 = str(j.get("error") or "")
+            logger.warning("[湫言平台] 发送失败（第 %d/5 次）：%s" % (次, 错))
+            if 次 < 5:
+                await asyncio.sleep(min(2.0 * 次, 6.0))
+        logger.error("[湫言平台] 这一段 5 次都没发出，放弃：%s" % 段[:60])
+        return False
+
     async def _发消息(self, message) -> None:
         文 = _取纯文本(message)
         if not 文:
@@ -301,12 +362,8 @@ class 湫言适配器(Platform):
                     段 = 替
                 else:
                     continue
-            j = await self._云("POST", "/api/send", body={"from": self.我的名, "to": self.对方名, "text": 段})
-            if not j.get("ok"):
-                logger.warning("[湫言平台] 发送失败：%s" % (j.get("error") or ""))
-                continue
-            logger.info("[湫言平台] 发出：%s" % 段[:40].replace("\n", " "))
-            await asyncio.sleep(0.5)
+            await self._发一段(段)
+            await asyncio.sleep(1.0)
 
     async def send_by_session(self, session, message_chain) -> None:
         await self._发消息(message_chain)
@@ -322,7 +379,7 @@ class 湫言平台插件(Star):
         super().__init__(context, config)
 
     async def initialize(self) -> None:
-        logger.info("[湫言平台] 用户版 0.2.1 已就位（自带轮询，不用 ab桥2）")
+        logger.info("[湫言平台] 用户版 0.2.2 已就位（自带轮询，不用 ab桥2）")
 
     async def terminate(self) -> None:
         pass
