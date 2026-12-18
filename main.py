@@ -26,7 +26,7 @@ from urllib.parse import quote
 from aiohttp import ClientSession, ClientTimeout
 
 from astrbot.api import logger
-from astrbot.api.star import Context, Star
+from astrbot.api.star import Context, Star, StarTools
 from astrbot.api.platform import (
     AstrBotMessage,
     AstrMessageEvent,
@@ -105,8 +105,9 @@ class 湫言适配器(Platform):
         self._http: ClientSession | None = None
         self._水位 = 0
         安全名 = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]", "_", str(self.metadata.id))
-        self._水位文件 = Path(__file__).with_name("state_%s.json" % 安全名)
-        self._图目录 = Path(__file__).with_name("runtime_media")
+        插件数据目录 = StarTools.get_data_dir("astrbot_plugin_qiuxun_platform")
+        self._水位文件 = 插件数据目录 / ("state_%s.json" % 安全名)
+        self._图目录 = 插件数据目录 / "runtime_media"
 
     # ── 元信息 ──
     def meta(self) -> PlatformMetadata:
