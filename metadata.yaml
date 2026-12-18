@@ -1,0 +1,5 @@
+name: astrbot_plugin_qiuxun_platform
+display_name: 湫言平台
+desc: 把湫言当 AstrBot 的正式消息平台（用户版：自带轮询，不用手工桥）
+version: v0.2.0
+author: 湫言
